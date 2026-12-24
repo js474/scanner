@@ -255,6 +255,7 @@
     <label class="field">
       <span>Dateiname</span>
       <input type="text" id="fname" autocomplete="off" spellcheck="false">
+      <p class="hint" id="name-hint" hidden style="margin:8px 0 0"></p>
     </label>
     <div class="radios">
       <label><input type="radio" name="fmt" id="fmt-pdf" checked><span>PDF</span></label>
@@ -271,5 +272,6 @@
 <div id="busy"><div class="spin"></div><div id="busy-label"></div></div>
 
 <script src="app.js"></script>
+<script src="ocr.js"></script>
 </body>
 </html>

@@ -732,6 +732,7 @@ async function capture() {
     updateCount();
     addStripThumb(rec);
     invalidatePdf();
+    maybeOcr();
   } catch (e) {
     toast('Seite konnte nicht verarbeitet werden');
   } finally {
@@ -822,6 +823,7 @@ function renderPages() {
       pages = pages.filter((p) => p.id !== rec.id);
       await dbDel(rec.id);
       invalidatePdf();
+      maybeOcr();
       updateCount();
       rebuildStrip();
       renderPages();
@@ -1028,6 +1030,8 @@ function setExportEnabled(on) {
 }
 
 async function prepareShare() {
+  if (typeof updateNameHint === 'function') updateNameHint();
+  if (typeof applyOcrName === 'function') applyOcrName();
   $('fname').value = $('fname').value || defaultName();
   $('share-info').textContent = pages.length === 1 ? '1 Seite' : pages.length + ' Seiten';
   const jpgOk = pages.length === 1;
@@ -1097,13 +1101,22 @@ async function clearAll() {
   for (const p of pages) await dbDel(p.id);
   pages = [];
   $('fname').value = '';
+  $('fname').dataset.edited = '';
   invalidatePdf();
+  if (typeof ocrReset === 'function') ocrReset();
   updateCount();
   rebuildStrip();
   show('cam');
 }
 
+function maybeOcr() {
+  if (typeof ocrFirstPage === 'function') {
+    try { ocrFirstPage(); } catch (e) { /* OCR darf den Ablauf nie blockieren */ }
+  }
+}
+
 /* --------------------------------------------------------------- WIRE */
+$('fname').addEventListener('input', () => { $('fname').dataset.edited = '1'; });
 $('btn-shutter').onclick = () => { shutterLock = Date.now() + 1200; capture(); };
 $('btn-auto').onclick = () => {
   autoMode = !autoMode;
@@ -1133,6 +1146,7 @@ $('btn-edit-save').onclick = async () => {
     await processPage(editRec);
     await dbPut(editRec);
     invalidatePdf();
+    maybeOcr();
   } catch (e) {
     busy(false); toast('Fehler: ' + e.message); return;
   }

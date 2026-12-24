@@ -13,6 +13,9 @@ Konten, keine externen Bibliotheken. Alle Bilder bleiben auf dem Gerät.
 - Ecken nachträglich mit dem Finger korrigierbar
 - Drei Modi: Farbe, Grau, S/W mit lokaler Schwellwertbildung
 - Beliebig viele Seiten, einzeln löschbar
+- Automatische Benennung: Die erste Seite wird per OCR gelesen, daraus entsteht ein Name
+  aus Datum, Absender und Betreff, zum Beispiel "2026-03-14 Stadtwerke Kempten GmbH
+  Jahresabrechnung Strom 2025". Immer von Hand änderbar
 - Export als mehrseitiges PDF (A4) oder als JPG bei einer Seite
 - Teilen über das System-Teilen-Menü: Drive, Mail, WhatsApp, Slack, Dropbox, Dateien
 - Gescannte Seiten überleben das Schließen der App (IndexedDB)
@@ -28,6 +31,10 @@ Eine HTML-Datei, eine JS-Datei, kein Build-Schritt, keine Abhängigkeiten.
 - Entzerrung: Homographie über 4 Punkte, bilineare Abtastung, längste Kante max. 1700 px
 - S/W: Integralbild für lokale Mittelwerte, adaptiver Schwellwert
 - PDF: direkt geschrieben, JPEG als DCTDecode eingebettet, keine PDF-Bibliothek
+- OCR: Tesseract 6 mit deutschem Modell, komplett im Repo unter vendor/, kein CDN.
+  Gelesen wird nur das obere Drittel der ersten Seite, rund 0,3 bis 0,6 s auf dem Desktop.
+  Der Download von rund 5 MB passiert einmal beim ersten Scan und wird danach gecacht.
+  Alles läuft lokal im Browser, es wird kein Bild und kein Text irgendwohin gesendet
 
 ## Installation auf dem Handy
 
