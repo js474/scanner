@@ -731,6 +731,7 @@ async function capture() {
     await dbPut(rec);
     updateCount();
     addStripThumb(rec);
+    invalidatePdf();
   } catch (e) {
     toast('Seite konnte nicht verarbeitet werden');
   } finally {
@@ -820,6 +821,7 @@ function renderPages() {
       e.stopPropagation();
       pages = pages.filter((p) => p.id !== rec.id);
       await dbDel(rec.id);
+      invalidatePdf();
       updateCount();
       rebuildStrip();
       renderPages();
@@ -1011,7 +1013,19 @@ async function buildPDF(recs) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-let shareFile = null;
+/* The PDF is built when the share screen opens, not when the button is
+   tapped. iOS only allows navigator.share() inside a user gesture, and an
+   await in between loses it. With the blob ready, the tap stays synchronous. */
+let pdfCache = null;
+let buildingPdf = false;
+
+function invalidatePdf() { pdfCache = null; }
+
+function setExportEnabled(on) {
+  $('btn-do-share').disabled = !on;
+  $('btn-do-save').disabled = !on;
+  $('btn-do-share').textContent = on ? 'Teilen' : 'PDF wird erstellt';
+}
 
 async function prepareShare() {
   $('fname').value = $('fname').value || defaultName();
@@ -1019,41 +1033,52 @@ async function prepareShare() {
   const jpgOk = pages.length === 1;
   $('fmt-jpg').disabled = !jpgOk;
   if (!jpgOk) $('fmt-pdf').checked = true;
+  if (pdfCache || buildingPdf) { setExportEnabled(!!pdfCache); return; }
+  setExportEnabled(false);
+  buildingPdf = true;
+  try {
+    sortPages();
+    pdfCache = await buildPDF(pages);
+  } catch (e) {
+    toast('PDF konnte nicht erstellt werden: ' + e.message);
+  } finally {
+    buildingPdf = false;
+    setExportEnabled(!!pdfCache);
+  }
 }
 
-async function makeFile() {
-  sortPages();
-  const name = ($('fname').value || defaultName()).replace(/[\\/:*?"<>|]/g, '-').trim() || defaultName();
+function currentName() {
+  const raw = ($('fname').value || defaultName()).replace(/[\\/:*?"<>|]/g, '-').trim();
+  return raw || defaultName();
+}
+
+/* synchronous: everything it needs is already in memory */
+function makeFile() {
+  const name = currentName();
   if ($('fmt-jpg').checked && pages.length === 1) {
     return new File([pages[0].processed], name + '.jpg', { type: 'image/jpeg' });
   }
-  const blob = await buildPDF(pages);
-  return new File([blob], name + '.pdf', { type: 'application/pdf' });
+  if (!pdfCache) return null;
+  return new File([pdfCache], name + '.pdf', { type: 'application/pdf' });
 }
 
-async function doShare() {
-  busy(true, 'PDF wird erstellt');
-  let file;
-  try { file = await makeFile(); } catch (e) { busy(false); toast('Fehler beim Erstellen: ' + e.message); return; }
-  busy(false);
-  shareFile = file;
+function doShare() {
+  const file = makeFile();
+  if (!file) { toast('PDF ist noch nicht fertig'); return; }
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: file.name });
-      return;
-    } catch (e) {
+    navigator.share({ files: [file], title: file.name }).catch((e) => {
       if (e && e.name === 'AbortError') return;
       toast('Teilen nicht möglich, Datei wird gespeichert');
-    }
+      download(file);
+    });
+    return;
   }
   download(file);
 }
 
-async function doSave() {
-  busy(true, 'PDF wird erstellt');
-  let file;
-  try { file = await makeFile(); } catch (e) { busy(false); toast('Fehler beim Erstellen: ' + e.message); return; }
-  busy(false);
+function doSave() {
+  const file = makeFile();
+  if (!file) { toast('PDF ist noch nicht fertig'); return; }
   download(file);
 }
 
@@ -1072,6 +1097,7 @@ async function clearAll() {
   for (const p of pages) await dbDel(p.id);
   pages = [];
   $('fname').value = '';
+  invalidatePdf();
   updateCount();
   rebuildStrip();
   show('cam');
@@ -1106,6 +1132,7 @@ $('btn-edit-save').onclick = async () => {
   try {
     await processPage(editRec);
     await dbPut(editRec);
+    invalidatePdf();
   } catch (e) {
     busy(false); toast('Fehler: ' + e.message); return;
   }
@@ -1121,7 +1148,7 @@ document.querySelectorAll('#modes button').forEach((b) => {
     busy(true, 'Wird angewendet');
     const sx = editRec.srcW / editBmpCanvas.width, sy = editRec.srcH / editBmpCanvas.height;
     editRec.corners = editPts.map((p) => [p[0] * sx, p[1] * sy]);
-    try { await processPage(editRec); await dbPut(editRec); } catch (e) { toast('Fehler: ' + e.message); }
+    try { await processPage(editRec); await dbPut(editRec); invalidatePdf(); } catch (e) { toast('Fehler: ' + e.message); }
     busy(false);
     rebuildStrip();
   };

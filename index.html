@@ -24,6 +24,7 @@
     --safe-b: env(safe-area-inset-bottom, 0px);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
   html, body {
     margin: 0; height: 100%; overflow: hidden;
     background: var(--bg); color: var(--text);
@@ -158,6 +159,7 @@
     background: var(--accent); color: #06130b; margin-bottom: 10px;
   }
   .big.sec { background: #23262d; color: var(--text); font-weight: 600; }
+  .big:disabled { opacity: .45; }
   .danger { width: 100%; padding: 14px 0; color: #ff6b6b; font-size: 15px; margin-top: 8px; }
 
   /* ---------- overlays ---------- */
