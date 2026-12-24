@@ -731,7 +731,7 @@ async function capture() {
     await dbPut(rec);
     updateCount();
     addStripThumb(rec);
-    invalidatePdf();
+    schedulePdf();
     maybeOcr();
   } catch (e) {
     toast('Seite konnte nicht verarbeitet werden');
@@ -770,8 +770,9 @@ function flash() {
 function updateCount() {
   const n = pages.length;
   $('count').textContent = n;
-  $('btn-done').hidden = n === 0;
+  $('btn-pages').hidden = n === 0;
   $('strip').hidden = n === 0;
+  setQuickShare();
 }
 
 function addStripThumb(rec) {
@@ -822,7 +823,7 @@ function renderPages() {
       e.stopPropagation();
       pages = pages.filter((p) => p.id !== rec.id);
       await dbDel(rec.id);
-      invalidatePdf();
+      schedulePdf();
       maybeOcr();
       updateCount();
       rebuildStrip();
@@ -1020,8 +1021,41 @@ async function buildPDF(recs) {
    await in between loses it. With the blob ready, the tap stays synchronous. */
 let pdfCache = null;
 let buildingPdf = false;
+let pdfTimer = null;
 
 function invalidatePdf() { pdfCache = null; }
+
+/* Das PDF entsteht im Hintergrund, sobald sich die Seiten ändern.
+   Dadurch ist Teilen ein einziger Tipp und öffnet das Teilen-Menü sofort. */
+function schedulePdf() {
+  invalidatePdf();
+  setQuickShare();
+  clearTimeout(pdfTimer);
+  pdfTimer = setTimeout(buildPdfBackground, 350);
+}
+
+async function buildPdfBackground() {
+  if (!pages.length || buildingPdf) return;
+  buildingPdf = true;
+  try {
+    sortPages();
+    pdfCache = await buildPDF(pages);
+  } catch (e) {
+    pdfCache = null;
+  } finally {
+    buildingPdf = false;
+    setQuickShare();
+    if (currentView === 'share') setExportEnabled(!!pdfCache);
+  }
+}
+
+function setQuickShare() {
+  const b = $('btn-quickshare');
+  if (!b) return;
+  b.hidden = pages.length === 0;
+  b.disabled = !pdfCache;
+  b.textContent = pdfCache ? 'Teilen' : 'PDF läuft';
+}
 
 function setExportEnabled(on) {
   $('btn-do-share').disabled = !on;
@@ -1037,18 +1071,11 @@ async function prepareShare() {
   const jpgOk = pages.length === 1;
   $('fmt-jpg').disabled = !jpgOk;
   if (!jpgOk) $('fmt-pdf').checked = true;
-  if (pdfCache || buildingPdf) { setExportEnabled(!!pdfCache); return; }
-  setExportEnabled(false);
-  buildingPdf = true;
-  try {
-    sortPages();
-    pdfCache = await buildPDF(pages);
-  } catch (e) {
-    toast('PDF konnte nicht erstellt werden: ' + e.message);
-  } finally {
-    buildingPdf = false;
-    setExportEnabled(!!pdfCache);
-  }
+  setExportEnabled(!!pdfCache);
+  if (pdfCache || buildingPdf) return;
+  clearTimeout(pdfTimer);
+  await buildPdfBackground();
+  if (!pdfCache) toast('PDF konnte nicht erstellt werden');
 }
 
 function currentName() {
@@ -1103,6 +1130,7 @@ async function clearAll() {
   $('fname').value = '';
   $('fname').dataset.edited = '';
   invalidatePdf();
+  clearTimeout(pdfTimer);
   if (typeof ocrReset === 'function') ocrReset();
   updateCount();
   rebuildStrip();
@@ -1124,7 +1152,12 @@ $('btn-auto').onclick = () => {
   $('btn-auto').textContent = autoMode ? 'Auto' : 'Manuell';
   toast(autoMode ? 'Auto-Auslöser an' : 'Auto-Auslöser aus');
 };
-$('btn-done').onclick = () => show('pages');
+$('btn-pages').onclick = () => show('pages');
+$('btn-quickshare').onclick = () => {
+  if (!pdfCache) { toast('PDF wird noch erstellt'); return; }
+  $('fname').value = $('fname').value || (typeof ocrName === 'string' && ocrName ? ocrName : defaultName());
+  doShare();
+};
 $('btn-back-cam').onclick = () => show('cam');
 $('btn-share').onclick = () => show('share');
 $('btn-share-back').onclick = () => show('pages');
@@ -1145,7 +1178,7 @@ $('btn-edit-save').onclick = async () => {
   try {
     await processPage(editRec);
     await dbPut(editRec);
-    invalidatePdf();
+    schedulePdf();
     maybeOcr();
   } catch (e) {
     busy(false); toast('Fehler: ' + e.message); return;
@@ -1162,7 +1195,7 @@ document.querySelectorAll('#modes button').forEach((b) => {
     busy(true, 'Wird angewendet');
     const sx = editRec.srcW / editBmpCanvas.width, sy = editRec.srcH / editBmpCanvas.height;
     editRec.corners = editPts.map((p) => [p[0] * sx, p[1] * sy]);
-    try { await processPage(editRec); await dbPut(editRec); invalidatePdf(); } catch (e) { toast('Fehler: ' + e.message); }
+    try { await processPage(editRec); await dbPut(editRec); schedulePdf(); } catch (e) { toast('Fehler: ' + e.message); }
     busy(false);
     rebuildStrip();
   };
@@ -1186,6 +1219,7 @@ document.addEventListener('visibilitychange', () => {
   }
   updateCount();
   rebuildStrip();
+  if (pages.length) { schedulePdf(); maybeOcr(); }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     $('cam-error').classList.add('on');
     $('cam-error-msg').textContent = 'Dieser Browser erlaubt keinen Kamerazugriff. Seite über https öffnen.';

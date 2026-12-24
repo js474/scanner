@@ -79,10 +79,16 @@
     background-clip: padding-box;
   }
   #btn-shutter:active { transform: scale(.94); }
-  .side { width: 76px; display: flex; justify-content: center; }
-  #btn-done {
-    padding: 12px 18px; border-radius: 999px; background: var(--accent); color: #06130b;
-    font-weight: 700; display: flex; align-items: center; gap: 7px;
+  .side { flex: 1; display: flex; justify-content: center; min-width: 0; }
+  #btn-quickshare {
+    padding: 13px 20px; border-radius: 999px; background: var(--accent); color: #06130b;
+    font-weight: 700; white-space: nowrap;
+  }
+  #btn-quickshare:disabled { opacity: .5; }
+  #btn-pages {
+    padding: 12px 16px; border-radius: 999px; background: rgba(255,255,255,.16);
+    backdrop-filter: blur(8px); font-weight: 600; display: flex; align-items: center; gap: 7px;
+    white-space: nowrap;
   }
   #count {
     min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
@@ -199,10 +205,12 @@
   <div id="strip" hidden></div>
 
   <div id="cam-bottom">
-    <div class="side"></div>
+    <div class="side">
+      <button id="btn-pages" hidden>Seiten <i id="count">0</i></button>
+    </div>
     <button id="btn-shutter" aria-label="Auslösen"></button>
     <div class="side">
-      <button id="btn-done" hidden>Fertig <i id="count">0</i></button>
+      <button id="btn-quickshare" hidden>Teilen</button>
     </div>
   </div>
 

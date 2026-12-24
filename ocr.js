@@ -205,6 +205,23 @@ async function ocrFirstPage() {
   if (ocrState === 'running') { ocrQueued = true; return; }
   if (ocrState === 'done' && ocrForPageId === rec.id) return;
 
+  // Schon einmal gelesen: Name steckt bei der Seite, kein zweiter Durchlauf
+  if (rec.suggestedName === '') {
+    ocrName = null;
+    ocrForPageId = rec.id;
+    ocrState = 'failed';
+    updateNameHint();
+    return;
+  }
+  if (rec.suggestedName) {
+    ocrName = rec.suggestedName;
+    ocrForPageId = rec.id;
+    ocrState = 'done';
+    updateNameHint();
+    applyOcrName();
+    return;
+  }
+
   ocrState = 'running';
   ocrForPageId = rec.id;
   updateNameHint();
@@ -215,6 +232,8 @@ async function ocrFirstPage() {
     const text = out && out.data ? out.data.text : '';
     ocrName = buildNameFromText(text);
     ocrState = ocrName ? 'done' : 'failed';
+    rec.suggestedName = ocrName || '';
+    try { await dbPut(rec); } catch (e) { /* Name ist nur Komfort */ }
   } catch (e) {
     ocrState = 'unavailable';
     ocrName = null;

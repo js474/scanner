@@ -17,7 +17,9 @@ Konten, keine externen Bibliotheken. Alle Bilder bleiben auf dem Gerät.
   aus Datum, Absender und Betreff, zum Beispiel "2026-03-14 Stadtwerke Kempten GmbH
   Jahresabrechnung Strom 2025". Immer von Hand änderbar
 - Export als mehrseitiges PDF (A4) oder als JPG bei einer Seite
-- Teilen über das System-Teilen-Menü: Drive, Mail, WhatsApp, Slack, Dropbox, Dateien
+- Teilen mit einem Tipp direkt vom Kamerabildschirm. Das PDF wird nach jeder Seite im
+  Hintergrund gebaut, das System-Teilen-Menü geht sofort auf: Drive, Mail, WhatsApp,
+  Slack, Dropbox, Dateien
 - Gescannte Seiten überleben das Schließen der App (IndexedDB)
 - Offlinefähig über Service Worker
 
