@@ -1,4 +1,4 @@
-const CACHE = 'scanner-v5';
+const CACHE = 'scanner-v6';
 const ASSETS = ['./', './index.html', './detect.js', './app.js', './ocr.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
 
 self.addEventListener('install', (e) => {

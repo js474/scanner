@@ -9,7 +9,7 @@
 
 /* Analysegröße: so klein wie möglich, aber lange Kanten bleiben erkennbar. */
 function detectScale(vw, vh) {
-  return Math.min(300 / vw, 400 / vh, 1);
+  return Math.min(340 / vw, 740 / vh, 1);
 }
 
 function toGray(data, n) {

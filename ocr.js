@@ -89,9 +89,11 @@ function findDate(text) {
   return null;
 }
 
-const ORG_RE = /(\bGmbH\b|\bAG\b|\bKG\b|\bmbH\b|\bUG\b|\bSE\b|\be\.?\s?V\.?\b|\bOHG\b|\bGbR\b|Sparkasse|Volksbank|Raiffeisen|Versicherung|Finanzamt|Stadtwerke|Stadt\s+\w|Gemeinde|Landratsamt|Amtsgericht|Krankenkasse|Bank\b|Energie|Telekom|Vodafone|Hausverwaltung|Notar|Rechtsanwalt|Steuerberat)/i;
+const ORG_RE = /(\bGmbH\b|\bAG\b|\bKG\b|\bmbH\b|\bUG\b|\bSE\b|\be\.?\s?V\.?\b|\bOHG\b|\bGbR\b|Sparkasse|Volksbank|Raiffeisen|Versicherung|Finanzamt|Stadtwerke|Stadt\s+\w|Markt\s+\w|Marktgemeinde|Gemeinde|Landratsamt|Landkreis|Zweckverband|Wasserversorgung|Abwasser|Amtsgericht|Krankenkasse|Bank\b|Energie|Telekom|Vodafone|Hausverwaltung|Notar|Rechtsanwalt|Kanzlei|Steuerberat|Autohaus|Apotheke|Klinik|Dachdecker|Zimmerei|Sanit|Elektro|Heizung|Immobilien)/i;
 
 const DOCTYPES = [
+  'Abrechnung', 'Gebührenbescheid', 'Beitragsbescheid', 'Zahlungsaufforderung',
+  'Abschlagsrechnung', 'Jahresrechnung', 'Mahnbescheid',
   'Rechnung', 'Mahnung', 'Angebot', 'Auftragsbestätigung', 'Lieferschein',
   'Kostenvoranschlag', 'Vertrag', 'Kündigung', 'Bescheid', 'Steuerbescheid',
   'Mietvertrag', 'Kaufvertrag', 'Jahresabrechnung', 'Nebenkostenabrechnung',
@@ -100,6 +102,27 @@ const DOCTYPES = [
   'Grundbuchauszug', 'Exposé', 'Darlehensvertrag', 'Versicherungsschein', 'Police',
   'Mitteilung', 'Einladung', 'Antrag', 'Quittung', 'Beschluss', 'Teilungserklärung',
 ];
+
+const DOCTYPES_BY_LENGTH = DOCTYPES.slice().sort((a, b) => b.length - a.length);
+
+/* Verhindert, dass Bruchstuecke aus einem Logo als Absender durchgehen
+   (z. B. "i markt r"). */
+function looksLikeText(l) {
+  if (l.length < 6) return false;
+  const letters = (l.match(/[A-Za-zÄÖÜäöüß]/g) || []).length;
+  if (letters < 6 || letters / l.length < 0.55) return false;
+  const toks = l.split(/\s+/).filter(Boolean);
+  const stubs = toks.filter((t) => t.replace(/[^A-Za-zÄÖÜäöüß]/g, '').length <= 2).length;
+  if (toks.length >= 2 && stubs / toks.length > 0.4) return false;
+  return /[A-Za-zÄÖÜäöüß]{4,}/.test(l);
+}
+
+/* "Markt Wiggensbach, Marktplatz 3, 87487 Wiggensbach" -> "Markt Wiggensbach" */
+function senderHead(l) {
+  const first = l.split(',')[0].trim();
+  if (first.length >= 4 && /[A-Za-zÄÖÜäöüß]{4,}/.test(first)) return first;
+  return l;
+}
 
 const NOISE_RE = /^(telefon|tel\.?|fax|e-?mail|www\.|http|iban|bic|ust-?idnr|steuernummer|hrb |amtsgericht sitz|seite \d)/i;
 
@@ -129,16 +152,16 @@ function buildNameFromText(raw) {
 
   // Absender
   let sender = null;
-  for (const l of lines.slice(0, 12)) {
-    if (NOISE_RE.test(l)) continue;
-    if (ORG_RE.test(l) && l.length <= 70) { sender = l; break; }
+  for (const l of lines.slice(0, 14)) {
+    if (NOISE_RE.test(l) || !looksLikeText(l)) continue;
+    if (ORG_RE.test(l) && l.length <= 90) { sender = senderHead(l); break; }
   }
   if (!sender) {
-    for (const l of lines.slice(0, 5)) {
-      if (NOISE_RE.test(l)) continue;
+    for (const l of lines.slice(0, 6)) {
+      if (NOISE_RE.test(l) || !looksLikeText(l)) continue;
       if (/\d{4,}/.test(l)) continue;
       if (/^\d/.test(l)) continue;
-      if (l.length >= 4 && l.length <= 60 && /[A-Za-zÄÖÜäöüß]{3,}/.test(l)) { sender = l; break; }
+      if (l.length <= 70) { sender = senderHead(l); break; }
     }
   }
 
@@ -161,10 +184,13 @@ function buildNameFromText(raw) {
   }
 
   // Dokumentart
+  // Längere Begriffe zuerst und nur am Wortanfang, sonst findet "Rechnung"
+  // sich selbst in "Abrechnung" und die Dokumentart wird falsch.
   let doctype = null;
   const lower = all.toLowerCase();
-  for (const d of DOCTYPES) {
-    if (lower.includes(d.toLowerCase())) { doctype = d; break; }
+  for (const dt of DOCTYPES_BY_LENGTH) {
+    const re = new RegExp('(^|[^a-zäöüß])' + dt.toLowerCase(), 'i');
+    if (re.test(lower)) { doctype = dt; break; }
   }
 
   let tail = '';

@@ -9,7 +9,11 @@ Konten, keine externen Bibliotheken. Alle Bilder bleiben auf dem Gerät.
 - Kamera-Livebild mit automatischer Seitenerkennung, das erkannte Blatt wird grün umrandet
 - Auto-Auslöser: Sobald das Blatt im Bild steht und ruhig gehalten wird, wird ausgelöst und
   direkt auf die nächste Seite gewartet. Umschaltbar auf manuellen Auslöser
-- Perspektivkorrektur, der Hintergrund wird weggeschnitten
+- Perspektivkorrektur mit echtem Seitenverhältnis: Das wird aus der Homographie
+  bestimmt (Verfahren Zhang/He), nicht aus den Kantenlängen im Foto. Sonst sind
+  Schrägaufnahmen im Ergebnis gestreckt
+- Wird kein Blatt erkannt, öffnet sich der Zuschnitt mit Hinweis, statt stillschweigend
+  das ganze Foto zu speichern
 - Ecken nachträglich mit dem Finger korrigierbar
 - Drei Modi: Farbe, Grau, S/W mit lokaler Schwellwertbildung
 - Beliebig viele Seiten, einzeln löschbar

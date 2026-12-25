@@ -14,7 +14,7 @@ let currentView = 'cam';
 function show(name) {
   for (const k of Object.keys(view)) view[k].classList.toggle('on', k === name);
   currentView = name;
-  if (name === 'cam') startCamera(); else stopCamera();
+  if (name === 'cam') startCamera(); else pauseCamera();
   if (name === 'pages') renderPages();
   if (name === 'share') prepareShare();
 }
@@ -104,7 +104,13 @@ const overlay = $('overlay');
 const octx = overlay.getContext('2d');
 
 async function startCamera() {
-  if (stream) { loopDetect(); return; }
+  clearTimeout(camIdleTimer);
+  if (stream && track && track.readyState === 'live') {
+    if (videoEl.paused) videoEl.play().catch(() => {});
+    loopDetect();
+    return;
+  }
+  if (stream) stopCamera();
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       video: {
@@ -127,6 +133,18 @@ async function startCamera() {
   try { await videoEl.play(); } catch (e) { /* iOS autoplay quirk */ }
   setupTorchButton();
   loopDetect();
+}
+
+/* Analyse anhalten, Kamera noch kurz weiterlaufen lassen. iOS fragt sonst bei
+   jeder Rückkehr neu nach der Erlaubnis. Nach einer Minute wird sie abgeschaltet,
+   damit die Kameraanzeige nicht dauerhaft leuchtet. */
+let camIdleTimer = null;
+function pauseCamera() {
+  if (detectTimer) { clearTimeout(detectTimer); detectTimer = null; }
+  lastQuad = null; liveQuad = null; stableCount = 0;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  clearTimeout(camIdleTimer);
+  camIdleTimer = setTimeout(() => { if (currentView !== 'cam') stopCamera(); }, 60000);
 }
 
 function stopCamera() {
@@ -281,10 +299,56 @@ function gauss(A, b) {
 
 const MAX_EDGE = 1700;
 
-function targetSize(quad) {
+/* Echtes Seitenverhältnis eines Rechtecks aus seiner perspektivischen Abbildung.
+   Die Kantenlängen im Foto taugen dafür nicht: Bei Schrägaufnahmen ist die
+   entfernte Kante kürzer, das Ergebnis wäre gestreckt.
+   Verfahren nach Zhang und He, Hauptpunkt in der Bildmitte angenommen. */
+function estimateAspect(quad, imgW, imgH) {
+  const cx = imgW / 2, cy = imgH / 2;
+  const P = (p) => [p[0] - cx, p[1] - cy, 1];
+  const m1 = P(quad[0]), m2 = P(quad[1]), m4 = P(quad[2]), m3 = P(quad[3]);
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+  const c14 = cross(m1, m4);
+  const d243 = dot(cross(m2, m4), m3);
+  const d342 = dot(cross(m3, m4), m2);
+  if (Math.abs(d243) < 1e-9 || Math.abs(d342) < 1e-9) return null;
+  const k2 = dot(c14, m3) / d243;
+  const k3 = dot(c14, m2) / d342;
+
+  const n2 = [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]];
+  const n3 = [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]];
+
+  const den = n2[2] * n3[2];
+  if (Math.abs(den) < 1e-7) return null;                 // kaum Perspektive
+  const f2 = -(n2[0] * n3[0] + n2[1] * n3[1]) / den;
+  if (!(f2 > 1)) return null;
+
+  const num = (n2[0] * n2[0] + n2[1] * n2[1]) / f2 + n2[2] * n2[2];
+  const dnm = (n3[0] * n3[0] + n3[1] * n3[1]) / f2 + n3[2] * n3[2];
+  if (!(dnm > 0) || !(num > 0)) return null;
+  const ratio = Math.sqrt(num / dnm);                    // Breite zu Höhe
+  if (!isFinite(ratio) || ratio < 0.2 || ratio > 5) return null;
+  return 1 / ratio;                                      // Höhe zu Breite
+}
+
+function targetSize(quad, imgW, imgH) {
   const d = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  let w = Math.max(d(quad[0], quad[1]), d(quad[3], quad[2]));
-  let h = Math.max(d(quad[0], quad[3]), d(quad[1], quad[2]));
+  const wTop = d(quad[0], quad[1]), wBot = d(quad[3], quad[2]);
+  const hLeft = d(quad[0], quad[3]), hRight = d(quad[1], quad[2]);
+  let w = (wTop + wBot) / 2;
+  let h = (hLeft + hRight) / 2;
+
+  if (imgW && imgH) {
+    const ar = estimateAspect(quad, imgW, imgH);
+    if (ar) h = w * ar;
+  }
+
   w = Math.max(32, Math.round(w)); h = Math.max(32, Math.round(h));
   const m = Math.max(w, h);
   if (m > MAX_EDGE) { const s = MAX_EDGE / m; w = Math.round(w * s); h = Math.round(h * s); }
@@ -412,6 +476,24 @@ function binarize(d, w, h) {
 /* ------------------------------------------------------------ CAPTURE */
 const shotCanvas = document.createElement('canvas');
 
+/* Zweiter Versuch auf dem Standbild, mit mehr Auflösung als die Vorschau. */
+function detectOnStill(canvas) {
+  try {
+    const vw = canvas.width, vh = canvas.height;
+    const s = Math.min(560 / vw, 1200 / vh, 1);
+    const dw = Math.max(32, Math.round(vw * s)), dh = Math.max(32, Math.round(vh * s));
+    const t = document.createElement('canvas');
+    t.width = dw; t.height = dh;
+    const tx = t.getContext('2d', { willReadFrequently: true });
+    tx.imageSmoothingQuality = 'high';
+    tx.drawImage(canvas, 0, 0, dw, dh);
+    const q = findDocument(tx.getImageData(0, 0, dw, dh).data, dw, dh);
+    return q ? q.map((p) => [p[0] / s, p[1] / s]) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 let processing = false;
 
 async function capture() {
@@ -422,7 +504,30 @@ async function capture() {
   shotCanvas.width = vw; shotCanvas.height = vh;
   shotCanvas.getContext('2d').drawImage(videoEl, 0, 0, vw, vh);
 
-  const quad = lastQuad ? lastQuad.map((p) => [p[0], p[1]]) : [[0, 0], [vw, 0], [vw, vh], [0, vh]];
+  // Live-Erkennung aus der Vorschau. Wenn dort nichts gefunden wurde, noch einmal
+  // auf dem aufgenommenen Standbild suchen: das ist schärfer als die Vorschau.
+  let quad = lastQuad ? lastQuad.map((p) => [p[0], p[1]]) : null;
+  let guessed = false;
+
+  // Das Standbild hat mehr Auflösung als die Vorschau, die Ecken sitzen dort
+  // genauer. Das Ergebnis wird aber nur übernommen, wenn es nahe an dem liegt,
+  // was im Sucher zu sehen war. Sonst bekommt man etwas anderes als angezeigt.
+  const still = detectOnStill(shotCanvas);
+  if (still) {
+    if (!quad) {
+      quad = still;
+    } else {
+      let d = 0;
+      for (let i = 0; i < 4; i++) {
+        d = Math.max(d, Math.hypot(still[i][0] - quad[i][0], still[i][1] - quad[i][1]));
+      }
+      if (d < Math.min(vw, vh) * 0.08) quad = still;
+    }
+  }
+  if (!quad) {
+    quad = [[0, 0], [vw, 0], [vw, vh], [0, vh]];
+    guessed = true;
+  }
   const original = await canvasToBlob(shotCanvas, 0.92);
 
   const rec = {
@@ -432,6 +537,7 @@ async function capture() {
     corners: quad,
     srcW: vw, srcH: vh,
     original,
+    needsCrop: guessed,
   };
   const slow = setTimeout(() => busy(true, 'Seite wird verarbeitet'), 400);
   try {
@@ -443,6 +549,16 @@ async function capture() {
     addStripThumb(rec);
     schedulePdf();
     maybeOcr();
+    if (guessed) {
+      // Kein Blatt gefunden: Es wurde das ganze Bild genommen. Das darf nicht
+      // still passieren, also direkt in den Zuschnitt und Bescheid geben.
+      clearTimeout(slow);
+      busy(false);
+      processing = false;
+      toast('Kein Blatt erkannt, bitte die Ecken setzen', 3500);
+      await openEdit(rec.id);
+      return;
+    }
   } catch (e) {
     toast('Seite konnte nicht verarbeitet werden');
   } finally {
@@ -456,15 +572,19 @@ async function capture() {
 
 async function processPage(rec) {
   const bmp = await blobToBitmap(rec.original);
+  // Maße zuerst lesen: nach close() liefert ein ImageBitmap 0 zurück.
+  const bw = bmp.width, bh = bmp.height;
   const c = document.createElement('canvas');
-  c.width = bmp.width; c.height = bmp.height;
+  c.width = bw; c.height = bh;
   c.getContext('2d').drawImage(bmp, 0, 0);
   if (bmp.close) bmp.close();
-  const sx = bmp.width / rec.srcW, sy = bmp.height / rec.srcH;
+  if (!bw || !bh) throw new Error('Aufnahme konnte nicht gelesen werden');
+
+  const sx = bw / rec.srcW, sy = bh / rec.srcH;
   const quad = rec.corners.map((p) => [p[0] * sx, p[1] * sy]);
-  const [w, h] = targetSize(quad);
-  let out = warp(c, quad, w, h);
-  if (!out) { out = c; }
+  const [w, h] = targetSize(quad, bw, bh);
+  const out = warp(c, quad, w, h);
+  if (!out) throw new Error('Zuschnitt fehlgeschlagen');
   applyFilter(out, rec.mode);
   rec.processed = await canvasToBlob(out, 0.88);
   rec.w = out.width; rec.h = out.height;
@@ -913,8 +1033,21 @@ document.querySelectorAll('#modes button').forEach((b) => {
 $('btn-retry-cam').onclick = () => { stopCamera(); startCamera(); };
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopCamera();
-  else if (currentView === 'cam') startCamera();
+  if (document.hidden) {
+    // Nur die Analyse anhalten. Den Kamerastream behalten, sonst fragt iOS beim
+    // Zurueckkommen jedes Mal erneut nach der Erlaubnis.
+    if (detectTimer) { clearTimeout(detectTimer); detectTimer = null; }
+    return;
+  }
+  if (currentView !== 'cam') return;
+  const live = track && track.readyState === 'live';
+  if (stream && live) {
+    if (videoEl.paused) videoEl.play().catch(() => {});
+    if (!detectTimer) loopDetect();
+  } else {
+    stopCamera();
+    startCamera();
+  }
 });
 
 /* ---------------------------------------------------------------- BOOT */
@@ -941,4 +1074,4 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 /* test hooks (used by the automated check, harmless in production) */
-window.__scan = { findDocument, solveHomography, warp, buildPDF, targetSize, binarize, whiteBalance, detectScale };
+window.__scan = { findDocument, solveHomography, warp, buildPDF, targetSize, binarize, whiteBalance, detectScale, estimateAspect };
