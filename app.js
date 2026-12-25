@@ -160,14 +160,13 @@ function setupTorchButton() {
 /* detection canvas */
 const dCanvas = document.createElement('canvas');
 const dctx = dCanvas.getContext('2d', { willReadFrequently: true });
-const DETECT_W = 260;
 
 function loopDetect() {
   if (!stream || currentView !== 'cam') return;
   if (!processing) {
     try { detectOnce(); } catch (e) { /* never let detection break the app */ }
   }
-  detectTimer = setTimeout(loopDetect, 110);
+  detectTimer = setTimeout(loopDetect, 140);
 }
 
 function detectOnce() {
@@ -181,8 +180,8 @@ function detectOnce() {
     overlay.height = Math.round(rect.height);
   }
 
-  const scale = DETECT_W / vw;
-  const dw = DETECT_W, dh = Math.max(1, Math.round(vh * scale));
+  const scale = detectScale(vw, vh);
+  const dw = Math.max(32, Math.round(vw * scale)), dh = Math.max(32, Math.round(vh * scale));
   if (dCanvas.width !== dw || dCanvas.height !== dh) { dCanvas.width = dw; dCanvas.height = dh; }
   dctx.drawImage(videoEl, 0, 0, dw, dh);
   const img = dctx.getImageData(0, 0, dw, dh);
@@ -208,7 +207,7 @@ function detectOnce() {
 
   drawOverlay();
 
-  if (autoMode && lastQuad && stableCount >= 5 && Date.now() > shutterLock) {
+  if (autoMode && lastQuad && stableCount >= 4 && Date.now() > shutterLock) {
     shutterLock = Date.now() + 1500;
     capture();
   }
@@ -243,295 +242,6 @@ function drawOverlay() {
     octx.fillStyle = ready ? '#2dc878' : '#fff';
     octx.fill();
   }
-}
-
-/* ----------------------------------------------------- DOC DETECTION */
-/* Returns quad [tl,tr,br,bl] in the given raster coords, or null.
-   Strategy: threshold -> largest bright blob -> convex hull ->
-   maximum-area inscribed quadrilateral. Two threshold passes, because a
-   page with dark text on a light table has three brightness modes and a
-   single Otsu split lands between ink and everything else. */
-function findDocument(data, w, h) {
-  const n = w * h;
-  const gray = new Uint8Array(n);
-  for (let i = 0, j = 0; i < n; i++, j += 4) {
-    gray[i] = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8;
-  }
-
-  const hist = new Uint32Array(256);
-  for (let i = 0; i < n; i++) hist[gray[i]]++;
-
-  const t1 = otsu(hist, 0, 255);
-  let quad = tryThreshold(gray, w, h, t1);
-  if (quad) return quad;
-
-  // second pass: split only the bright side again
-  const t2 = otsu(hist, Math.min(254, t1 + 1), 255);
-  if (t2 > t1 + 4) {
-    quad = tryThreshold(gray, w, h, t2);
-    if (quad) return quad;
-  }
-  return null;
-}
-
-function otsu(hist, lo, hi) {
-  let total = 0, sum = 0;
-  for (let t = lo; t <= hi; t++) { total += hist[t]; sum += t * hist[t]; }
-  if (total < 16) return hi;
-  let sumB = 0, wB = 0, best = -1, thr = lo;
-  for (let t = lo; t <= hi; t++) {
-    wB += hist[t];
-    if (!wB) continue;
-    const wF = total - wB;
-    if (!wF) break;
-    sumB += t * hist[t];
-    const mB = sumB / wB, mF = (sum - sumB) / wF;
-    const between = wB * wF * (mB - mF) * (mB - mF);
-    if (between > best) { best = between; thr = t; }
-  }
-  return Math.max(thr, 28);
-}
-
-let _stack = null, _label = null, _mask = null, _tmp = null, _src = null;
-function buffers(n) {
-  if (!_label || _label.length < n) {
-    _label = new Uint8Array(n);
-    _stack = new Int32Array(n);
-    _mask = new Uint8Array(n);
-    _tmp = new Uint8Array(n);
-    _src = new Uint8Array(n);
-  }
-  return [_label.subarray(0, n), _stack, _mask.subarray(0, n), _tmp.subarray(0, n), _src.subarray(0, n)];
-}
-
-/* Separable morphological closing: fills text lines, dark borders and
-   other thin gaps that would otherwise split a page into two blobs. */
-function closeMask(src, dst, tmp, w, h, r) {
-  const maxH = (a, b) => {
-    for (let y = 0; y < h; y++) {
-      const row = y * w;
-      for (let x = 0; x < w; x++) {
-        let v = 0;
-        const x0 = x - r < 0 ? 0 : x - r, x1 = x + r >= w ? w - 1 : x + r;
-        for (let k = x0; k <= x1; k++) if (a[row + k] > v) { v = a[row + k]; if (v === 255) break; }
-        b[row + x] = v;
-      }
-    }
-  };
-  const maxV = (a, b) => {
-    for (let x = 0; x < w; x++) {
-      for (let y = 0; y < h; y++) {
-        let v = 0;
-        const y0 = y - r < 0 ? 0 : y - r, y1 = y + r >= h ? h - 1 : y + r;
-        for (let k = y0; k <= y1; k++) if (a[k * w + x] > v) { v = a[k * w + x]; if (v === 255) break; }
-        b[y * w + x] = v;
-      }
-    }
-  };
-  const minH = (a, b) => {
-    for (let y = 0; y < h; y++) {
-      const row = y * w;
-      for (let x = 0; x < w; x++) {
-        let v = 255;
-        const x0 = x - r < 0 ? 0 : x - r, x1 = x + r >= w ? w - 1 : x + r;
-        for (let k = x0; k <= x1; k++) if (a[row + k] < v) { v = a[row + k]; if (v === 0) break; }
-        b[row + x] = v;
-      }
-    }
-  };
-  const minV = (a, b) => {
-    for (let x = 0; x < w; x++) {
-      for (let y = 0; y < h; y++) {
-        let v = 255;
-        const y0 = y - r < 0 ? 0 : y - r, y1 = y + r >= h ? h - 1 : y + r;
-        for (let k = y0; k <= y1; k++) if (a[k * w + x] < v) { v = a[k * w + x]; if (v === 0) break; }
-        b[y * w + x] = v;
-      }
-    }
-  };
-  maxH(src, tmp); maxV(tmp, dst); minH(dst, tmp); minV(tmp, dst);
-}
-
-function tryThreshold(gray, w, h, thr) {
-  const n = w * h;
-  const bufs = buffers(n);
-  const label = bufs[0], stack = bufs[1], mask = bufs[2], tmp = bufs[3], src = bufs[4];
-
-  for (let i = 0; i < n; i++) src[i] = gray[i] > thr ? 255 : 0;
-  const r = Math.max(2, Math.round(Math.min(w, h) / 70));
-  closeMask(src, mask, tmp, w, h, r);
-
-  label.fill(0);
-
-  // find the largest bright component, seeded on a coarse grid
-  let bestSize = 0, bestSeed = -1;
-  for (let y = 2; y < h - 2; y += 5) {
-    for (let x = 2; x < w - 2; x += 5) {
-      const idx = y * w + x;
-      if (label[idx] || !mask[idx]) continue;
-      let sp = 0, size = 0;
-      stack[sp++] = idx; label[idx] = 1;
-      while (sp) {
-        const c = stack[--sp];
-        size++;
-        const cx = c % w, cy = (c / w) | 0;
-        if (cx > 0 && !label[c - 1] && mask[c - 1]) { label[c - 1] = 1; stack[sp++] = c - 1; }
-        if (cx < w - 1 && !label[c + 1] && mask[c + 1]) { label[c + 1] = 1; stack[sp++] = c + 1; }
-        if (cy > 0 && !label[c - w] && mask[c - w]) { label[c - w] = 1; stack[sp++] = c - w; }
-        if (cy < h - 1 && !label[c + w] && mask[c + w]) { label[c + w] = 1; stack[sp++] = c + w; }
-      }
-      if (size > bestSize) { bestSize = size; bestSeed = idx; }
-    }
-  }
-  if (bestSeed < 0) return null;
-  if (bestSize < n * 0.10 || bestSize > n * 0.985) return null;
-
-  // re-fill the winner alone, recording the horizontal extent of every row
-  label.fill(0);
-  const rowMin = new Int32Array(h).fill(w);
-  const rowMax = new Int32Array(h).fill(-1);
-  let sp = 0, size = 0;
-  stack[sp++] = bestSeed; label[bestSeed] = 1;
-  let minX = w, maxX = -1, minY = h, maxY = -1;
-  while (sp) {
-    const c = stack[--sp];
-    size++;
-    const cx = c % w, cy = (c / w) | 0;
-    if (cx < rowMin[cy]) rowMin[cy] = cx;
-    if (cx > rowMax[cy]) rowMax[cy] = cx;
-    if (cx < minX) minX = cx;
-    if (cx > maxX) maxX = cx;
-    if (cy < minY) minY = cy;
-    if (cy > maxY) maxY = cy;
-    if (cx > 0 && !label[c - 1] && mask[c - 1]) { label[c - 1] = 1; stack[sp++] = c - 1; }
-    if (cx < w - 1 && !label[c + 1] && mask[c + 1]) { label[c + 1] = 1; stack[sp++] = c + 1; }
-    if (cy > 0 && !label[c - w] && mask[c - w]) { label[c - w] = 1; stack[sp++] = c - w; }
-    if (cy < h - 1 && !label[c + w] && mask[c + w]) { label[c + w] = 1; stack[sp++] = c + w; }
-  }
-
-  // no visible edge -> the page is not fully in frame
-  if (maxX - minX > w * 0.985 && maxY - minY > h * 0.985) return null;
-
-  const pts = [];
-  for (let y = 0; y < h; y++) {
-    if (rowMax[y] < 0) continue;
-    pts.push([rowMin[y], y]);
-    if (rowMax[y] !== rowMin[y]) pts.push([rowMax[y], y]);
-  }
-  if (pts.length < 8) return null;
-
-  const hull = convexHull(pts);
-  if (hull.length < 4) return null;
-
-  const quad = maxAreaQuad(hull);
-  if (!quad) return null;
-
-  const qa = Math.abs(polyArea(quad));
-  if (qa < n * 0.10) return null;
-  if (size / qa < 0.78) return null;             // blob must actually fill its quad
-  if (qa / Math.abs(polyArea(hull)) < 0.88) return null; // blob must be quadrilateral, not round
-
-  const sides = [];
-  for (let i = 0; i < 4; i++) {
-    const a = quad[i], b = quad[(i + 1) % 4];
-    sides.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
-  }
-  if (Math.min.apply(null, sides) < Math.min(w, h) * 0.12) return null;
-
-  return orderQuad(quad);
-}
-
-function convexHull(pts) {
-  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower = [];
-  for (const q of p) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
-    lower.push(q);
-  }
-  const upper = [];
-  for (let i = p.length - 1; i >= 0; i--) {
-    const q = p[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
-    upper.push(q);
-  }
-  lower.pop(); upper.pop();
-  return lower.concat(upper);
-}
-
-function polyArea(poly) {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i], q = poly[(i + 1) % poly.length];
-    a += p[0] * q[1] - q[0] * p[1];
-  }
-  return a / 2;
-}
-
-/* Largest-area quadrilateral inscribed in a convex polygon.
-   Seeded from the extrema, then each corner is slid along the hull
-   until the area stops growing. For a true quadrilateral this recovers the
-   exact corners even under strong perspective. */
-function maxAreaQuad(hull) {
-  const m = hull.length;
-  if (m < 4) return null;
-  if (m === 4) return hull.slice();
-
-  const score = (i) => {
-    const q = [hull[i[0]], hull[i[1]], hull[i[2]], hull[i[3]]];
-    return Math.abs(polyArea(q));
-  };
-
-  // seed: extrema of x+y and x-y
-  let bestSum = -Infinity, minSum = Infinity, bestDif = -Infinity, minDif = Infinity;
-  let a = 0, b = 0, c = 0, d = 0;
-  for (let i = 0; i < m; i++) {
-    const s = hull[i][0] + hull[i][1], f = hull[i][0] - hull[i][1];
-    if (s < minSum) { minSum = s; a = i; }
-    if (f > bestDif) { bestDif = f; b = i; }
-    if (s > bestSum) { bestSum = s; c = i; }
-    if (f < minDif) { minDif = f; d = i; }
-  }
-  let idx = Array.from(new Set([a, b, c, d])).sort((x, y) => x - y);
-  if (idx.length < 4) {
-    idx = [0, Math.floor(m / 4), Math.floor(m / 2), Math.floor(3 * m / 4)];
-  }
-
-  let cur = score(idx);
-  for (let pass = 0; pass < 24; pass++) {
-    let improved = false;
-    for (let t = 0; t < 4; t++) {
-      const lo = idx[(t + 3) % 4], hi = idx[(t + 1) % 4];
-      let bestI = idx[t], bestV = cur;
-      for (let step = 1; step < m; step++) {
-        const cand = (lo + step) % m;
-        if (cand === hi) break;
-        const trial = idx.slice();
-        trial[t] = cand;
-        const v = score(trial);
-        if (v > bestV + 1e-6) { bestV = v; bestI = cand; }
-      }
-      if (bestI !== idx[t]) { idx[t] = bestI; cur = bestV; improved = true; }
-    }
-    if (!improved) break;
-  }
-  return [hull[idx[0]], hull[idx[1]], hull[idx[2]], hull[idx[3]]];
-}
-
-/* Return the quad as [tl, tr, br, bl] in screen coords (y down). */
-function orderQuad(q) {
-  let poly = q.slice();
-  if (polyArea(poly) < 0) poly.reverse();          // make it clockwise on screen
-  let start = 0, best = Infinity;
-  for (let i = 0; i < 4; i++) {
-    const s = poly[i][0] + poly[i][1];
-    if (s < best) { best = s; start = i; }
-  }
-  return [poly[start], poly[(start + 1) % 4], poly[(start + 2) % 4], poly[(start + 3) % 4]];
-}
-
-function quadArea(q) {
-  return Math.abs(polyArea(q));
 }
 
 /* --------------------------------------------------------- HOMOGRAPHY */
@@ -1231,4 +941,4 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 /* test hooks (used by the automated check, harmless in production) */
-window.__scan = { findDocument, solveHomography, warp, buildPDF, targetSize, binarize, whiteBalance, convexHull, maxAreaQuad, orderQuad, polyArea };
+window.__scan = { findDocument, solveHomography, warp, buildPDF, targetSize, binarize, whiteBalance, detectScale };

@@ -1,5 +1,5 @@
-const CACHE = 'scanner-v4';
-const ASSETS = ['./', './index.html', './app.js', './ocr.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
+const CACHE = 'scanner-v5';
+const ASSETS = ['./', './index.html', './detect.js', './app.js', './ocr.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

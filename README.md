@@ -27,9 +27,13 @@ Konten, keine externen Bibliotheken. Alle Bilder bleiben auf dem Gerät.
 
 Eine HTML-Datei, eine JS-Datei, kein Build-Schritt, keine Abhängigkeiten.
 
-- Seitenerkennung: Graustufen, Otsu-Schwellwert in zwei Stufen, morphologisches Schließen,
-  größte zusammenhängende Fläche, konvexe Hülle, Viereck mit maximaler Fläche.
-  Rund 3 ms pro Frame bei 260 px Analysebreite
+- Seitenerkennung über Kanten, nicht über Helligkeit (detect.js): Sobel, Hough-Linien
+  gewichtet mit der Gradientenrichtung, daraus Vierecke. Jeder Kandidat wird geprüft auf
+  Kantenbelegung aller vier Seiten, Helligkeitssprung innen gegen außen an jeder Seite,
+  Papier direkt innerhalb jeder Kante und Einheitlichkeit der Innenfläche.
+  Rund 16 ms pro Frame bei 185x400 Analysegröße.
+  Helligkeit allein reicht nicht: Auf einem hellen Holztisch ist der Tisch fast so hell
+  wie das Blatt, ein Schwellwert fasst dann beides zu einer Fläche zusammen
 - Entzerrung: Homographie über 4 Punkte, bilineare Abtastung, längste Kante max. 1700 px
 - S/W: Integralbild für lokale Mittelwerte, adaptiver Schwellwert
 - PDF: direkt geschrieben, JPEG als DCTDecode eingebettet, keine PDF-Bibliothek
